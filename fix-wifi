@@ -1,0 +1,48 @@
+#!/bin/bash
+# Reset script for MediaTek MT7921/RZ608 Wi-Fi cards
+# Author: boss & Gemini CLI
+
+echo "--- MediaTek Wi-Fi Emergency Reset ---"
+
+# 1. Stop Network Services
+echo "[*] Stopping NetworkManager..."
+sudo systemctl stop NetworkManager
+
+# 2. Dynamic PCI Reset
+PCI_ADDR=$(lspci | grep -i "mt7921\|rz608" | cut -d' ' -f1)
+if [ -z "$PCI_ADDR" ]; then
+    echo "[!] Error: Could not find MediaTek Wi-Fi card on PCI bus."
+    exit 1
+fi
+
+# Normalize PCI Address
+[[ "$PCI_ADDR" != *:* ]] && PCI_ADDR="0000:$PCI_ADDR"
+[[ "$PCI_ADDR" == *:*:* ]] || PCI_ADDR="0000:$PCI_ADDR"
+
+echo "[*] Reseting PCI device at $PCI_ADDR..."
+echo "1" | sudo tee /sys/bus/pci/devices/$PCI_ADDR/remove > /dev/null
+sleep 1
+echo "1" | sudo tee /sys/bus/pci/rescan > /dev/null
+sleep 2
+
+# 3. Reload Kernel Driver
+echo "[*] Reloading mt7921e driver..."
+sudo modprobe -r mt7921e
+sudo modprobe mt7921e
+
+# 4. Restart Services
+echo "[*] Restarting Network Services..."
+sudo systemctl restart iwd 2>/dev/null
+sudo systemctl start NetworkManager
+
+# 5. Force Power Management Off
+sleep 3
+NEW_INT=$(ip link show | grep -o 'wlan[0-9]\+' | tail -1)
+if [ -n "$NEW_INT" ]; then
+    echo "[*] Disabling power management on $NEW_INT..."
+    sudo iwconfig $NEW_INT power off 2>/dev/null
+    echo "[+] Success! Current state:"
+    iwconfig $NEW_INT | grep "Power Management"
+else
+    echo "[?] No interface detected yet. Please check your Wi-Fi menu."
+fi
